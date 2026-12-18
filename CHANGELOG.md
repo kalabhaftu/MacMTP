@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Large transfer preparation
+- Split large MTP file-existence checks into bounded native requests so large conflict scans stay below the input size limit.
+
 ## 1.7.12 - 2026-12-18
 
 ### Storage and file operations

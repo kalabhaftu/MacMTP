@@ -251,6 +251,38 @@ func shouldDeferMTPConnectionFailureReport(_ error: Error, retryPending: Bool) -
         && !isMTPDeviceUnavailable(error)
 }
 
+// Match maxNativeInputJSONBytes in Kalam. Count escaped JSON bytes, not characters.
+func batchFileExistencePaths(storageId: UInt32, paths: [String], maxEncodedBytes: Int = 1 << 20) throws -> [[String]] {
+    guard !paths.isEmpty else { return [] }
+    let encoder = JSONEncoder()
+    let emptyInputSize = try encoder.encode(FileExistsInput(storageId: storageId, Files: [])).count
+    var batches: [[String]] = []
+    var current: [String] = []
+    var currentSize = emptyInputSize
+
+    for path in paths {
+        let pathSize = try encoder.encode(path).count
+        guard emptyInputSize + pathSize <= maxEncodedBytes else {
+            throw KalamError.invalidPath("A file path is too large to check on the MTP device.")
+        }
+        if !current.isEmpty && currentSize + 1 + pathSize > maxEncodedBytes {
+            batches.append(current)
+            current = []
+            currentSize = emptyInputSize
+        }
+        currentSize += pathSize + (current.isEmpty ? 0 : 1)
+        current.append(path)
+    }
+
+    if !current.isEmpty { batches.append(current) }
+    return batches
+}
+
+struct FileExistsInput: Encodable {
+    let storageId: UInt32
+    let Files: [String]
+}
+
 func isMTPTransferCancellation(_ error: Error) -> Bool {
     guard case .nativeOperationFailed(_, let errorType, let message) = error as? KalamError else {
         return false
@@ -1092,34 +1124,32 @@ public actor KalamBridge {
     }
 
     public func checkFilesExist(storageId: UInt32, paths: [String]) async throws -> [Bool] {
-        struct FileExistsInput: Encodable {
-            let storageId: UInt32
-            let Files: [String]
-        }
-
-        let input = FileExistsInput(storageId: storageId, Files: paths)
-        let result: GoFileExistsResult = try await executeMTPWithInput(operationName: "check_files_exist", input) { inputJson in
-            FileExists(inputJson)
-        }
-        guard result.data.count == paths.count else {
-            throw nativeOperationError(
-                operation: "check_files_exist",
-                errorType: nil,
-                message: "Expected \(paths.count) results but received \(result.data.count).",
-                fallback: "The file-existence response was incomplete."
-            )
-        }
-
-        var resultMap = [String: Bool]()
-        for entry in result.data {
-            resultMap[entry.fullpath] = entry.exists
-        }
-        return try paths.map { path in
-            guard let exists = resultMap[path] else {
-                throw KalamError.invalidResponse
+        var results: [Bool] = []
+        results.reserveCapacity(paths.count)
+        for batch in try batchFileExistencePaths(storageId: storageId, paths: paths) {
+            let input = FileExistsInput(storageId: storageId, Files: batch)
+            let result: GoFileExistsResult = try await executeMTPWithInput(operationName: "check_files_exist", input) { inputJson in
+                FileExists(inputJson)
             }
-            return exists
+            guard result.data.count == batch.count else {
+                throw nativeOperationError(
+                    operation: "check_files_exist",
+                    errorType: nil,
+                    message: "Expected \(batch.count) results but received \(result.data.count).",
+                    fallback: "The file-existence response was incomplete."
+                )
+            }
+
+            var existenceByPath: [String: Bool] = [:]
+            for entry in result.data {
+                existenceByPath[entry.fullpath] = entry.exists
+            }
+            for path in batch {
+                guard let exists = existenceByPath[path] else { throw KalamError.invalidResponse }
+                results.append(exists)
+            }
         }
+        return results
     }
 
     public func uploadFiles(

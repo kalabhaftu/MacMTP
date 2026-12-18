@@ -3,6 +3,34 @@ import Testing
 @testable import macmtp
 
 @Test
+func largeFileExistenceInputsAreSplitWithinTheNativeJSONLimit() throws {
+    let paths = (0..<12).map { index in
+        "/" + String(repeating: "x", count: 80) + "/file-\(index)"
+    }
+    let maxBytes = 256
+    let batches = try batchFileExistencePaths(storageId: 1, paths: paths, maxEncodedBytes: maxBytes)
+
+    #expect(batches.count > 1)
+    #expect(batches.flatMap { $0 } == paths)
+    for batch in batches {
+        let encoded = try JSONEncoder().encode(FileExistsInput(storageId: 1, Files: batch))
+        #expect(encoded.count <= maxBytes)
+    }
+}
+
+@Test
+func fileChecksRespectEscapedUnicodeAndExactByteLimit() throws {
+    let path = "/📁/a\"b\\c"
+    let input = FileExistsInput(storageId: .max, Files: [path])
+    let limit = try JSONEncoder().encode(input).count
+    let batches = try batchFileExistencePaths(storageId: .max, paths: [path, path], maxEncodedBytes: limit)
+    #expect(batches == [[path], [path]])
+    #expect(throws: KalamError.self) {
+        try batchFileExistencePaths(storageId: .max, paths: [path], maxEncodedBytes: limit - 1)
+    }
+}
+
+@Test
 func malformedTransferCallbacksFailInsteadOfDisappearing() {
     #expect(throws: KalamError.self) {
         try decodeMTPPreprocessCallback("not-json")
