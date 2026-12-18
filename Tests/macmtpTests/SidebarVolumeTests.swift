@@ -4,7 +4,7 @@ import Testing
 
 @Test @MainActor
 func sidebarVolumeDiscoveryRunsOffMainThread() async {
-    let result = await discoverSidebarVolumesOffMain {
+    let result = await performVolumeWorkOffMain {
         [SidebarItem(
             id: Thread.isMainThread ? "main" : "background",
             name: "Test volume",
@@ -15,4 +15,11 @@ func sidebarVolumeDiscoveryRunsOffMainThread() async {
     }
 
     #expect(result.first?.id == "background")
+}
+
+@Test @MainActor
+func sidebarVolumeWorkFinishesBeforeRefreshingOnMain() async {
+    let ranOnMain = await performVolumeWorkOffMain { Thread.isMainThread }
+    #expect(!ranOnMain)
+    MainActor.assertIsolated()
 }

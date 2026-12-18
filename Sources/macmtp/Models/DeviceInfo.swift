@@ -45,22 +45,29 @@ public struct MTPStorageInfo: Identifiable, Codable, Hashable, Sendable {
 
     public var id: UInt32 { storageId }
 
+    // Devices can return all bits set for unknown storage metrics.
+    var statusTotalBytes: Int64? { Int64(exactly: totalCapacity) }
+    var statusFreeBytes: Int64? { Int64(exactly: freeSpace) }
+
 
     public var formattedTotal: String {
-        FormatUtils.formatBytes(totalCapacity)
+        guard let total = statusTotalBytes else { return "Unknown" }
+        return FormatUtils.formatBytes(total)
     }
 
     public var formattedFree: String {
-        FormatUtils.formatBytes(freeSpace)
+        guard let free = statusFreeBytes else { return "Unknown" }
+        return FormatUtils.formatBytes(free)
     }
 
     public var formattedUsed: String {
+        guard statusTotalBytes != nil, statusFreeBytes != nil else { return "Unknown" }
         let used = totalCapacity >= freeSpace ? totalCapacity - freeSpace : 0
         return FormatUtils.formatBytes(used)
     }
 
     public var usagePercent: Double {
-        guard totalCapacity > 0 else { return 0.0 }
+        guard totalCapacity > 0, statusTotalBytes != nil, statusFreeBytes != nil else { return 0.0 }
         let used = Double(totalCapacity - min(freeSpace, totalCapacity))
         return used / Double(totalCapacity)
     }
@@ -162,20 +169,32 @@ public struct MTPDeviceInfo: Identifiable, Codable, Hashable, Sendable {
         return "\(manufacturer) \(model)"
     }
 
+    private func storageSum(_ metric: KeyPath<MTPStorageInfo, UInt64>) -> UInt64 {
+        var sum: UInt64 = 0
+        for storage in storages {
+            let (next, overflow) = sum.addingReportingOverflow(storage[keyPath: metric])
+            guard !overflow else { return .max }
+            sum = next
+        }
+        return sum
+    }
+
     public var totalCapacity: UInt64 {
-        storages.reduce(0) { $0 + $1.totalCapacity }
+        storageSum(\.totalCapacity)
     }
 
     public var totalFreeSpace: UInt64 {
-        storages.reduce(0) { $0 + $1.freeSpace }
+        storageSum(\.freeSpace)
     }
 
     public var formattedTotalCapacity: String {
-        FormatUtils.formatBytes(totalCapacity)
+        guard let total = Int64(exactly: totalCapacity) else { return "Unknown" }
+        return FormatUtils.formatBytes(total)
     }
 
     public var formattedTotalFreeSpace: String {
-        FormatUtils.formatBytes(totalFreeSpace)
+        guard let free = Int64(exactly: totalFreeSpace) else { return "Unknown" }
+        return FormatUtils.formatBytes(free)
     }
 
     public var hasStorage: Bool {

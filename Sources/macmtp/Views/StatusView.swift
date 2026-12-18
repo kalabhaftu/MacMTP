@@ -19,8 +19,7 @@ struct StatusView: View {
     var transferFileName: String = ""
     var localTotalBytesOverride: Int64?
     var localFreeBytesOverride: Int64?
-    var mtpTotalBytes: Int64 = 0
-    var mtpFreeBytes: Int64 = 0
+    var mtpStorage: MTPStorageInfo?
     
     @State private var localTotalBytes: Int64 = 0
     @State private var localFreeBytes: Int64 = 0
@@ -105,13 +104,15 @@ struct StatusView: View {
     
     private var mtpStatusPanel: some View {
         HStack(spacing: 8) {
-            if isMTPConnected {
+            if isMTPConnected, let storage = mtpStorage, let free = storage.statusFreeBytes {
                 HStack(spacing: 4) {
-                    Text("\(formatBytes(mtpFreeBytes)) free")
+                    Text("\(formatBytes(free)) free")
                         .font(.system(size: 10 * appFontScale, weight: .medium))
                         .foregroundColor(.secondary)
 
-                    capacityBar(free: mtpFreeBytes, total: mtpTotalBytes)
+                    if let total = storage.statusTotalBytes {
+                        capacityBar(free: free, total: total)
+                    }
                 }
             }
 

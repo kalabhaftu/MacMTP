@@ -35,7 +35,7 @@ public final class MTPDeviceManager: ObservableObject {
         return formatter
     }()
     private var refreshGeneration: UInt64 = 0
-    private var connectionGeneration: UInt64 = 0
+    private(set) var connectionGeneration: UInt64 = 0
     private var invalidationTask: Task<Void, Never>?
     private var reconnectAfterInvalidation = false
     private let directoryCoordinator = MTPDirectoryCoordinator()
@@ -785,6 +785,10 @@ public final class MTPDeviceManager: ObservableObject {
     }
 
     public func deleteFiles(paths: [String]) async throws {
+        try await deleteFiles(paths: paths, expectedSession: connectionGeneration, expectedStorage: selectedStorageId)
+    }
+
+    func deleteFiles(paths: [String], expectedSession: UInt64, expectedStorage: UInt32?) async throws {
         guard !paths.isEmpty else { return }
         await directoryCoordinator.beginMutation()
         isPerformingMutation = true
@@ -795,7 +799,8 @@ public final class MTPDeviceManager: ObservableObject {
         guard isConnected, let storageId = selectedStorageId else {
             throw KalamError.deviceNotConnected
         }
-        guard paths.allSatisfy({ ($0 as NSString).deletingLastPathComponent == currentMTPPath }) else {
+        guard expectedSession == connectionGeneration, expectedStorage == storageId,
+              paths.allSatisfy({ ($0 as NSString).deletingLastPathComponent == currentMTPPath }) else {
             throw KalamError.invalidPath("The delete destination changed. Please retry.")
         }
         let previousFiles = mtpFiles

@@ -62,6 +62,7 @@ struct SidebarView: View {
     @State private var quickLinks: [SidebarItem] = FinderFavoritesResolver.resolveFavorites()
     @State private var volumes: [SidebarItem] = []
     @State private var isRefreshingVolumes = false
+    @State private var ejectingPaths: Set<String> = []
     @State private var refreshVolumesAfterCurrentScan = false
     @State private var refreshTimer: Timer? = nil
     
@@ -204,6 +205,7 @@ struct SidebarView: View {
                         .foregroundColor(.secondary)
                 }
                 .buttonStyle(.plain)
+                .disabled(ejectingPaths.contains(item.path))
                 .help("Eject \(item.name)")
             }
         }
@@ -235,7 +237,7 @@ struct SidebarView: View {
         }
         isRefreshingVolumes = true
         Task { @MainActor in
-            let detectedVolumes = await discoverSidebarVolumesOffMain {
+            let detectedVolumes = await performVolumeWorkOffMain {
                 Self.refreshVolumesFromFileSystem()
             }
             volumes = detectedVolumes
@@ -411,9 +413,19 @@ struct SidebarView: View {
     }
     
     private func ejectVolume(path: String) {
-        let url = URL(fileURLWithPath: path)
-        try? NSWorkspace.shared.unmountAndEjectDevice(at: url)
-        refreshVolumes(afterCurrentScan: true)
+        guard ejectingPaths.insert(path).inserted else { return }
+        Task { @MainActor in
+            await performVolumeWorkOffMain {
+                let url = URL(fileURLWithPath: path, isDirectory: true)
+                do {
+                    try NSWorkspace.shared.unmountAndEjectDevice(at: url)
+                } catch {
+                    return
+                }
+            }
+            ejectingPaths.remove(path)
+            refreshVolumes(afterCurrentScan: true)
+        }
     }
     
     private func formatBytes(_ bytes: Int64) -> String {
@@ -424,10 +436,10 @@ struct SidebarView: View {
     }
 }
 
-func discoverSidebarVolumesOffMain(
-    _ discover: @escaping @Sendable () -> [SidebarItem]
-) async -> [SidebarItem] {
+func performVolumeWorkOffMain<Result: Sendable>(
+    _ work: @escaping @Sendable () -> Result
+) async -> Result {
     await Task.detached(priority: .utility) {
-        discover()
+        work()
     }.value
 }

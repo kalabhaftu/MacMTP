@@ -1,6 +1,13 @@
 import SwiftUI
 
 
+private struct DeleteRequest {
+    let paths: [String]
+    let isLocal: Bool
+    let session: UInt64
+    let storage: UInt32?
+}
+
 struct ContentView: View {
 
     enum ActivePane: Equatable {
@@ -55,12 +62,10 @@ struct ContentView: View {
 
     @State private var mtpStorages: [MTPStorageInfo] = []
     @State private var mtpSelectedStorageId: UInt32? = nil
-    @State private var mtpTotalBytes: Int64 = 0
-    @State private var mtpFreeBytes: Int64 = 0
 
 
     @State private var showDeleteConfirmation: Bool = false
-    @State private var pendingDeletePaths: [String] = []
+    @State private var pendingDelete: DeleteRequest?
     @State private var newFolderName: String = "New Folder"
     @State private var renameText: String = ""
     @State private var newFolderRequest: NewFolderDialogRequest?
@@ -98,8 +103,6 @@ struct ContentView: View {
             _mtpFiles = State(initialValue: ScreenshotDemo.mtpFiles)
             _mtpStorages = State(initialValue: ScreenshotDemo.storages)
             _mtpSelectedStorageId = State(initialValue: ScreenshotDemo.storages.first?.storageId)
-            _mtpTotalBytes = State(initialValue: Int64(ScreenshotDemo.storages.first?.totalCapacity ?? 0))
-            _mtpFreeBytes = State(initialValue: Int64(ScreenshotDemo.storages.first?.freeSpace ?? 0))
             _hasSeenPrivacyPrompt = AppStorage(wrappedValue: true, "hasSeenPrivacyPrompt")
         }
     }
@@ -171,8 +174,7 @@ struct ContentView: View {
                 transferFileName: statusTransferFileName,
                 localTotalBytesOverride: screenshotMode ? ScreenshotDemo.localTotalBytes : nil,
                 localFreeBytesOverride: screenshotMode ? ScreenshotDemo.localFreeBytes : nil,
-                mtpTotalBytes: mtpTotalBytes,
-                mtpFreeBytes: mtpFreeBytes
+                mtpStorage: mtpStorages.first { $0.storageId == mtpSelectedStorageId } ?? mtpStorages.first
             )
         }
         .frame(minWidth: 960, minHeight: 600)
@@ -194,15 +196,16 @@ struct ContentView: View {
                 rememberForBatch: $conflictRememberForBatch
             )
         }
-        .alert("Delete Files", isPresented: $showDeleteConfirmation) {
+        .alert("Delete Files", isPresented: $showDeleteConfirmation, presenting: pendingDelete) { request in
             Button("Delete", role: .destructive) {
-                performDelete(paths: pendingDeletePaths)
+                pendingDelete = nil
+                performDelete(request)
             }
             Button("Cancel", role: .cancel) {
-                pendingDeletePaths.removeAll()
+                pendingDelete = nil
             }
-        } message: {
-            Text("Are you sure you want to delete \(pendingDeletePaths.count) item\(pendingDeletePaths.count == 1 ? "" : "s")? This cannot be undone.")
+        } message: { request in
+            Text("Delete \(request.paths.count) item\(request.paths.count == 1 ? "" : "s") from \(request.isLocal ? "this Mac" : "the Android device")? \(request.isLocal ? "Items will move to the Trash." : "This cannot be undone.")")
         }
         .alert("Cancel Transfer?", isPresented: $showCancelTransferConfirmation) {
             Button("Cancel Transfer", role: .destructive) {
@@ -346,21 +349,10 @@ struct ContentView: View {
         .onReceive(MTPDeviceManager.shared.$storages.receive(on: DispatchQueue.main)) { storages in
             guard !screenshotMode else { return }
             mtpStorages = storages
-            if let first = storages.first {
-                mtpTotalBytes = Int64(first.totalCapacity)
-                mtpFreeBytes = Int64(first.freeSpace)
-            } else {
-                mtpTotalBytes = 0
-                mtpFreeBytes = 0
-            }
         }
         .onReceive(MTPDeviceManager.shared.$selectedStorageId.receive(on: DispatchQueue.main)) { storageId in
             guard !screenshotMode else { return }
             mtpSelectedStorageId = storageId
-            if let storageId = storageId, let selected = mtpStorages.first(where: { $0.storageId == storageId }) {
-                mtpTotalBytes = Int64(selected.totalCapacity)
-                mtpFreeBytes = Int64(selected.freeSpace)
-            }
         }
         .onReceive(NotificationCenter.default.publisher(for: .menuNewFolderRequested)) { _ in
             handleNewFolder()
@@ -767,18 +759,16 @@ struct ContentView: View {
     }
 
     func handleDelete() {
-        switch activePane {
-        case .local:
-            let paths = Array(selectedLocalItems)
-            guard !paths.isEmpty else { return }
-            pendingDeletePaths = paths
-            showDeleteConfirmation = true
-        case .mtp:
-            let paths = Array(selectedMTPItems)
-            guard !paths.isEmpty else { return }
-            pendingDeletePaths = paths
-            showDeleteConfirmation = true
-        }
+        let paths = activePane == .local ? selectedLocalItems : selectedMTPItems
+        beginDelete(paths: Array(paths), isLocal: activePane == .local)
+    }
+
+    private func beginDelete(paths: [String], isLocal: Bool) {
+        guard !paths.isEmpty else { return }
+        let manager = MTPDeviceManager.shared
+        pendingDelete = DeleteRequest(paths: paths, isLocal: isLocal,
+                                      session: manager.connectionGeneration, storage: manager.selectedStorageId)
+        showDeleteConfirmation = true
     }
 
     func handleNewFolder() {
@@ -944,8 +934,7 @@ struct ContentView: View {
     private func handleFileOperation(_ operation: FileExplorerPane.FileOperation, isLocal: Bool) {
         switch operation {
         case .delete(let paths):
-            pendingDeletePaths = paths
-            showDeleteConfirmation = true
+            beginDelete(paths: paths, isLocal: isLocal)
 
         case .requestRename(let file):
             beginRename(file: file, isLocal: isLocal)
@@ -1089,28 +1078,39 @@ struct ContentView: View {
         return conflicts
     }
 
-    private func performDelete(paths: [String]) {
-        let fileManager = FileManager.default
-        ClipboardManager.shared.removeItems(matchingPaths: Set(paths))
-
-        if activePane == .local {
+    private func performDelete(_ request: DeleteRequest) {
+        let paths = request.paths
+        if request.isLocal {
+            let fileManager = FileManager.default
+            var removed = Set<String>()
             for path in paths {
                 do {
                     try fileManager.trashItem(at: URL(fileURLWithPath: path), resultingItemURL: nil)
+                } catch let error as CocoaError where error.code == .fileNoSuchFile && !fileManager.fileExists(atPath: path) {
+                    // The item disappeared while the confirmation was open.
                 } catch {
+                    operationErrorMessage = error.localizedDescription
                     ErrorLogger.log(error, message: "Delete failed")
+                    continue
                 }
+                removed.insert(path)
             }
-            selectedLocalItems.subtract(paths)
-            pendingDeletePaths.removeAll()
-            handleRefresh()
+            if ClipboardManager.shared.sourceIsLocal {
+                ClipboardManager.shared.removeItems(matchingPaths: removed)
+            }
+            selectedLocalItems.subtract(removed)
+            NotificationCenter.default.post(name: .localDirectoryNeedsRefresh, object: nil)
         } else {
             Task {
                 do {
-                    try await MTPDeviceManager.shared.deleteFiles(paths: paths)
+                    try await MTPDeviceManager.shared.deleteFiles(
+                        paths: paths, expectedSession: request.session, expectedStorage: request.storage
+                    )
                     await MainActor.run {
+                        if !ClipboardManager.shared.sourceIsLocal {
+                            ClipboardManager.shared.removeItems(matchingPaths: Set(paths))
+                        }
                         selectedMTPItems.subtract(paths)
-                        pendingDeletePaths.removeAll()
                     }
                 } catch {
                     ErrorLogger.log(
@@ -1124,9 +1124,6 @@ struct ContentView: View {
                         ]
                     )
                     operationErrorMessage = error.localizedDescription
-                    await MainActor.run {
-                        pendingDeletePaths.removeAll()
-                    }
                 }
             }
         }

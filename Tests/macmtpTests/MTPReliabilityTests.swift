@@ -12,6 +12,7 @@ private actor TestEventLog {
 
 private actor RecordingMTPBridge: MTPBridge {
     private(set) var files: [GoFileInfo]
+    private(set) var deleteCalls = 0
     private(set) var existenceChecks = 0
     private(set) var makeDirectoryCalls = 0
     private(set) var listDirectoryCalls = 0
@@ -133,6 +134,7 @@ private actor RecordingMTPBridge: MTPBridge {
     }
 
     func deleteFiles(storageId: UInt32, paths: [String]) async throws {
+        deleteCalls += 1
         files.removeAll { paths.contains($0.path) }
     }
 
@@ -371,6 +373,25 @@ func matchedSelectorOpenTimeoutRemainsRetryable() {
 func mtpRecoveryRetriesUseQuietBoundedBackoff() {
     #expect(mtpRecoveryDelayNanoseconds(attempt: 1) == 2_000_000_000)
     #expect(mtpRecoveryDelayNanoseconds(attempt: 2) == 4_000_000_000)
+}
+
+@Test @MainActor
+func confirmedDeleteRejectsAChangedSessionOrStorage() async throws {
+    let bridge = RecordingMTPBridge()
+    let manager = MTPDeviceManager(bridge: bridge)
+    #expect(await manager.connectDevice())
+    let session = manager.connectionGeneration
+    for (expectedSession, storage) in [(session &- 1, UInt32(1)), (session, UInt32(2))] {
+        do {
+            try await manager.deleteFiles(paths: ["/item"], expectedSession: expectedSession, expectedStorage: storage)
+            Issue.record("Stale delete reached the bridge")
+        } catch KalamError.invalidPath(_) {
+            // Expected before any native delete.
+        }
+    }
+    #expect(await bridge.deleteCalls == 0)
+    try await manager.deleteFiles(paths: ["/item"], expectedSession: session, expectedStorage: 1)
+    #expect(await bridge.deleteCalls == 1)
 }
 
 @Test @MainActor
