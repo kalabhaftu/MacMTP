@@ -1,16 +1,14 @@
 # Changelog
 
-## Unreleased
-
-### Large transfer preparation
-- Split large MTP file-existence checks into bounded native requests so large conflict scans stay below the input size limit.
-
 ## 1.7.12 - 2026-12-18
 
 ### Storage and file operations
 - Prevent a crash when Android reports unknown storage capacity or free space.
 - Keep the window responsive while ejecting a drive from the sidebar.
 - Keep delete confirmation tied to the original pane and reject a phone deletion if the connection or storage changed. Refresh the Mac pane when an item has already disappeared.
+
+### Large transfer preparation
+- Split large MTP file-existence checks into bounded native requests so large conflict scans stay below the input size limit.
 
 ## 1.7.11 - 2026-11-22
 
