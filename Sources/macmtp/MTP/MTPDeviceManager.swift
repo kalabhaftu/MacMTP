@@ -462,8 +462,10 @@ public final class MTPDeviceManager: ObservableObject {
 
     public func refreshStorages() async {
         guard isConnected else { return }
+        let generation = connectionGeneration
         do {
             let goStorages = try await bridge.fetchStorages()
+            guard generation == connectionGeneration, isConnected else { return }
             guard !goStorages.isEmpty else {
                 throw KalamError.operationFailed("No storage found on the connected MTP device")
             }
@@ -485,6 +487,7 @@ public final class MTPDeviceManager: ObservableObject {
                 )
             }
         } catch {
+            guard generation == connectionGeneration, isConnected else { return }
             ErrorLogger.log(error, message: "Failed to refresh storages")
             if isMTPTransportFailure(error) {
                 invalidateConnection(

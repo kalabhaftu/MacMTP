@@ -98,6 +98,15 @@ public class TransferBatch: ObservableObject {
         isUpdatingItem = false
     }
 
+    func failRemainingItems(_ message: String) {
+        // Publish once, even when a disconnect leaves thousands of queued files.
+        var updated = items
+        for index in updated.indices where !updated[index].status.isTerminal {
+            updated[index].markFailed(message)
+        }
+        items = updated
+    }
+
     public var currentItem: TransferItem? {
         guard currentItemIndex >= 0 && currentItemIndex < items.count else { return nil }
         return items[currentItemIndex]

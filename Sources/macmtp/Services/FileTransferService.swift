@@ -459,6 +459,10 @@ public final class FileTransferService: ObservableObject {
                     message: "FileTransferService: Failed to prepare parent directory",
                     userInfo: errorContext
                 )
+                if shouldStopTransferQueue(afterDirectoryPreparationError: error) {
+                    terminalTransferError = error
+                    break queueLoop
+                }
                 let formattedErr = formatTransferError(error)
                 if !shouldPresentAsCancelledAfterRecoveryFailure(error, cancelRequested: cancelRequested)
                     && !isMTPTransferCancellation(error) {
@@ -467,10 +471,6 @@ public final class FileTransferService: ObservableObject {
                         itm.markFailed(formattedErr)
                         batch.updateItem(at: idx) { $0 = itm }
                     }
-                }
-                if shouldStopTransferQueue(afterDirectoryPreparationError: error) {
-                    terminalTransferError = error
-                    break queueLoop
                 }
                 if cancelRequested || isMTPTransferCancellation(error) {
                     break queueLoop
@@ -629,11 +629,7 @@ public final class FileTransferService: ObservableObject {
                 cancelRequested: cancelRequested
             )
             if !cancellationRecoveryFailure {
-                for index in batch.items.indices where !batch.items[index].status.isTerminal {
-                    var item = batch.items[index]
-                    item.markFailed(message)
-                    batch.updateItem(at: index) { $0 = item }
-                }
+                batch.failRemainingItems(message)
             }
             if let recoveryFailure = terminalTransferError as? TransferDirectoryRecoveryFailure {
                 if recoveryFailure.outcome == .retryFailed,

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.7.13 - 2026-12-27
+
+### Transfer and connection recovery
+- Update the remaining queue in one pass after a transfer stops, keeping the window responsive during large failures.
+- Reconnect when Android reports a closed MTP session and ignore late storage responses from a previous connection.
+
 ## 1.7.12 - 2026-12-18
 
 ### Storage and file operations

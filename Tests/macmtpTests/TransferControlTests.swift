@@ -33,6 +33,24 @@ func transferBatchProgressStaysWithinDisplayBounds() {
 }
 
 @Test
+func terminalQueueFailurePublishesOneReplacement() {
+    let batch = TransferBatch()
+    batch.items = (0..<2000).map { index in
+        TransferItem(sourcePath: "/a/\(index)", destinationPath: "/b/\(index)", fileSize: 100, direction: .localToMTP)
+    }
+    batch.updateItem(at: 0) { $0.status = .completed }
+    batch.updateItem(at: 1) { $0.markSkipped() }
+    batch.updateItem(at: 2) { $0.markFailed("original") }
+    let scans = batch.fullRecalculationCount
+    batch.failRemainingItems("disconnected")
+    #expect(batch.fullRecalculationCount == scans + 1)
+    #expect(batch.completedFileCount == 1)
+    #expect(batch.items[1].status == .skipped)
+    #expect(batch.items[2].error == "original")
+    #expect(batch.failedFileCount == 1998)
+}
+
+@Test
 func largeTransferBatchesUpdateAggregatesWithoutRepeatedFullScans() {
     let itemCount = 2_000
     let batch = TransferBatch()

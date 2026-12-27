@@ -58,6 +58,17 @@ func isTransferStorageFull(_ error: Error) -> Bool {
         && nsError.code == NSFileWriteOutOfSpaceError
 }
 
+private func isClosedMTPSession(_ error: KalamError) -> Bool {
+    switch error {
+    case .nativeOperationFailed(_, _, let message), .operationFailed(let message), .transferFailed(let message):
+        return message.localizedCaseInsensitiveContains("SessionNotOpen")
+            || message.localizedCaseInsensitiveContains("session not open")
+            || message.localizedCaseInsensitiveContains("device is not open")
+    default:
+        return false
+    }
+}
+
 func isMTPTransportFailure(_ error: Error) -> Bool {
     if let recoveryFailure = error as? TransferDirectoryRecoveryFailure {
         return isMTPTransportFailure(recoveryFailure.underlying)
@@ -66,6 +77,7 @@ func isMTPTransportFailure(_ error: Error) -> Bool {
         return true
     }
     guard let kalamError = error as? KalamError else { return false }
+    if isClosedMTPSession(kalamError) { return true }
 
     switch kalamError {
     case .deviceNotConnected, .timedOut:
@@ -293,18 +305,17 @@ func isMTPTransferCancellation(_ error: Error) -> Bool {
 
 func shouldRetryMTPDirectory(_ error: Error) -> Bool {
     guard let kalamError = error as? KalamError else { return false }
+    if isClosedMTPSession(kalamError) { return false }
 
     switch kalamError {
     case .nativeOperationFailed(_, let errorType, let message):
         let normalized = "\(errorType ?? "") \(message)".lowercased()
         return normalized.contains("errorlistdirectory")
-            || normalized.contains("device is not open")
             || normalized.contains("busy")
             || normalized.contains("lock")
     case .operationFailed(let message):
         let normalized = message.lowercased()
         return normalized.contains("list directory")
-            || normalized.contains("device is not open")
             || normalized.contains("busy")
             || normalized.contains("lock")
     default:

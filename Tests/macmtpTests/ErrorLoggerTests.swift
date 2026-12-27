@@ -294,6 +294,15 @@ func transferCompletionRequiresValidJSONAndPreservesNativeErrors() {
 }
 
 @Test
+func closedSessionsRequireReconnectionBeforeRetrying() {
+    for kind in ["ErrorListDirectory", "ErrorStorageInfo", "ErrorFileObjectRead"] {
+        let error = KalamError.nativeOperationFailed(operation: "list_directory", errorType: kind, message: "SessionNotOpen")
+        #expect(shouldAutomaticallyReconnectMTP(error))
+        #expect(!shouldRetryMTPDirectory(error))
+    }
+}
+
+@Test
 func nativeDirectoryErrorsPreserveTypeAndNeverRenderBlank() {
     let error = KalamError.nativeOperationFailed(
         operation: "list_directory",
